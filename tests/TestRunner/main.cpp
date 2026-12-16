@@ -88,16 +88,6 @@ static bool is_windows_powershell_installed()
 
 static bool is_powershell7_installed()
 {
-    // Installed from the MSI: the machine-wide registration of pwsh.exe points to the file.
-    wchar_t registeredPath[MAX_PATH]{};
-    DWORD size = sizeof(registeredPath);
-    std::error_code ignored;
-    if ((::RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)", nullptr, RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, registeredPath, &size) == ERROR_SUCCESS) &&
-        std::filesystem::is_regular_file(registeredPath, ignored))
-    {
-        return true;
-    }
-
     // Installed as an app package (MSIX) for this user.
     for (auto packageFamilyName : { L"Microsoft.PowerShell_8wekyb3d8bbwe", L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe" })
     {
@@ -109,7 +99,12 @@ static bool is_powershell7_installed()
         }
     }
 
-    return false;
+    // Installed from the MSI: the machine-wide registration of pwsh.exe points to the file.
+    wchar_t registeredPath[MAX_PATH]{};
+    DWORD size = sizeof(registeredPath);
+    std::error_code ignored;
+    return (::RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)", nullptr, RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, registeredPath, &size) == ERROR_SUCCESS) &&
+        std::filesystem::is_regular_file(registeredPath, ignored);
 }
 
 // Returns the reason an entry point cannot run on this machine, or null if it can.

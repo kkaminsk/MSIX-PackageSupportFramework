@@ -83,19 +83,21 @@ bool DoesWindowsPowerShellExist()
     return std::filesystem::is_regular_file(std::filesystem::path(systemDirectory) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe", ignored);
 }
 
-// True if the machine-wide registration of pwsh.exe points to a file. A PowerShell 7 installed from the MSI has it.
-// Scripts run by that PowerShell 7 keep the package identity of the application.
-bool IsPowerShell7RegisteredForMachine()
+// True if the PowerShell 7 app package (MSIX) is registered for this user. The launcher uses it before
+// a PowerShell 7 installed from the MSI, and a script run by it has the package identity of PowerShell.
+bool IsPowerShell7PackageRegistered()
 {
-    wchar_t registeredPath[MAX_PATH]{};
-    DWORD size = sizeof(registeredPath);
-    if (::RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)", nullptr, RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, registeredPath, &size) != ERROR_SUCCESS)
+    for (auto packageFamilyName : { c_powershellPackageFamilyName, c_powershellLtsPackageFamilyName })
     {
-        return false;
+        UINT32 count = 0;
+        UINT32 bufferLength = 0;
+        if ((::GetPackagesByPackageFamily(packageFamilyName, &count, nullptr, &bufferLength, nullptr) == ERROR_INSUFFICIENT_BUFFER) && (count > 0))
+        {
+            return true;
+        }
     }
 
-    std::error_code ignored;
-    return std::filesystem::is_regular_file(registeredPath, ignored);
+    return false;
 }
 
 int ReadScriptHostReport(const std::filesystem::path& reportPath, script_host_report& report)
@@ -160,15 +162,18 @@ int CheckScriptHost(const std::wstring& testType, const std::filesystem::path& l
     else if (testType == L"pshostpwsh")
     {
         expectedEdition = L"Core";
-
-        // Without a machine-wide registration the launcher uses the PowerShell 7 app package,
-        // and a script run by it has the identity of that package.
-        expectPowerShellPackage = !IsPowerShell7RegisteredForMachine();
     }
     else
     {
         // No scriptHost: Windows PowerShell, or PowerShell 7 where Windows PowerShell is not installed.
         expectedEdition = DoesWindowsPowerShellExist() ? L"Desktop" : L"Core";
+    }
+
+    // The launcher uses the PowerShell 7 app package where there is one, and a script run by it has
+    // the identity of that package. Otherwise it uses the MSI install, which keeps the identity of this package.
+    if (expectedEdition == L"Core")
+    {
+        expectPowerShellPackage = IsPowerShell7PackageRegistered();
     }
 
     int result = ERROR_SUCCESS;

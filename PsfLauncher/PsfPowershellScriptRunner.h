@@ -502,37 +502,40 @@ private:
 			break;
 
 		case ScriptHostSetting::PowerShell7:
-			// A PowerShell 7 with a machine-wide registration runs scripts in the package context of the application,
-			// so it is used before the app package of PowerShell 7, which does not.
 			powershellFileName = L"pwsh.exe";
-			powershellPath = GetRegisteredPowerShell7Path();
-			if (powershellPath.empty())
-			{
-				powershellPath = GetPackagedPowerShell7Path();
-			}
+			powershellPath = GetPowerShell7Path();
 			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell 7 is not installed.  The scripts of this application need PowerShell 7 (scriptHost is pwsh in config.json)");
 			break;
 
 		default:
-			// No setting: Windows PowerShell, as before. Where it is not installed, fall back to a PowerShell 7
-			// with a machine-wide registration. The app package of PowerShell 7 is not used here, because
-			// scripts run outside the package context of the application with it.
+			// No setting: Windows PowerShell, as before. Where it is not installed, fall back to PowerShell 7.
 			powershellPath = GetPowershellPath();
 			if (powershellPath.empty())
 			{
 				powershellFileName = L"pwsh.exe";
-				powershellPath = GetRegisteredPowerShell7Path();
+				powershellPath = GetPowerShell7Path();
 			}
-			if (powershellPath.empty())
-			{
-				THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), !GetPackagedPowerShell7Path().empty(), "Windows PowerShell is not installed.  PowerShell 7 is installed as an app package, which PSF uses only when scriptHost is set to pwsh in config.json");
-				THROW_HR_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), "PowerShell is not installed.  Please install PowerShell to run scripts in PSF");
-			}
+			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell is not installed.  Please install PowerShell to run scripts in PSF");
 			break;
 		}
 
 		m_powershellPath = powershellPath;
 		m_powershellFileName = powershellFileName;
+	}
+
+	// Returns the full path to PowerShell 7, or an empty path if it is not installed.
+	// The app package (MSIX) is used first: it is the only form of PowerShell 7 from version 7.7, and the form
+	// that is included in Windows. The MSI install of an earlier version is used where there is no app package.
+	// A script that the app package runs has the package identity of PowerShell, not of the application.
+	static std::filesystem::path GetPowerShell7Path()
+	{
+		std::filesystem::path powershellPath = GetPackagedPowerShell7Path();
+		if (powershellPath.empty())
+		{
+			powershellPath = GetRegisteredPowerShell7Path();
+		}
+
+		return powershellPath;
 	}
 
 	// Returns the full path to Windows PowerShell, or an empty path if it is not there.
@@ -560,6 +563,7 @@ private:
 
 	// Returns the full path to the PowerShell 7 that has a machine-wide registration, or an empty path.
 	// The PowerShell 7 MSI writes the path of pwsh.exe to this value. Changing it needs administrator rights.
+	// A script that this PowerShell 7 runs keeps the package identity of the application.
 	// The per-user key under HKEY_CURRENT_USER is not read: any program running as the user can change it.
 	static std::filesystem::path GetRegisteredPowerShell7Path()
 	{
