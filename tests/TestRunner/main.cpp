@@ -11,7 +11,6 @@
 #include <vector>
 
 #include <ShObjIdl.h>
-#include <appmodel.h>
 #include <wrl/client.h>
 
 #include <error_logging.h>
@@ -86,19 +85,9 @@ static bool is_windows_powershell_installed()
     return true;
 }
 
+// PowershellScriptTest uses only PowerShell 7 installed from the MSI. The PowerShell 7 app package (MSIX) does not count.
 static bool is_powershell7_installed()
 {
-    // Installed as an app package (MSIX) for this user.
-    for (auto packageFamilyName : { L"Microsoft.PowerShell_8wekyb3d8bbwe", L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe" })
-    {
-        UINT32 count = 0;
-        UINT32 bufferLength = 0;
-        if ((::GetPackagesByPackageFamily(packageFamilyName, &count, nullptr, &bufferLength, nullptr) == ERROR_INSUFFICIENT_BUFFER) && (count > 0))
-        {
-            return true;
-        }
-    }
-
     // Installed from the MSI: the machine-wide registration of pwsh.exe points to the file.
     wchar_t registeredPath[MAX_PATH]{};
     DWORD size = sizeof(registeredPath);
@@ -117,7 +106,7 @@ static const wchar_t* skip_reason(std::wstring_view aumid)
 
     if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostPwsh"sv) && !is_powershell7_installed())
     {
-        return L"PowerShell 7 is not installed";
+        return L"PowerShell 7 is not installed from the MSI";
     }
 
     return nullptr;

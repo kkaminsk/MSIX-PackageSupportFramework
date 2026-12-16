@@ -5,9 +5,7 @@
 #include <known_folders.h>
 #include "proc_helper.h"
 #include "psf_tracelogging.h"
-#include <appmodel.h>
 #include <string_view>
-#include <vector>
 
 #ifndef SW_SHOW
 	#define SW_SHOW 5
@@ -503,17 +501,18 @@ private:
 
 		case ScriptHostSetting::PowerShell7:
 			powershellFileName = L"pwsh.exe";
-			powershellPath = GetPowerShell7Path();
-			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell 7 is not installed.  The scripts of this application need PowerShell 7 (scriptHost is pwsh in config.json)");
+			powershellPath = GetRegisteredPowerShell7Path();
+			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell 7 is not installed from the MSI.  The scripts of this application need PowerShell 7 (scriptHost is pwsh in config.json).  Install the PowerShell 7.6 LTS MSI; the PowerShell 7 app package (MSIX) is not supported");
 			break;
 
 		default:
-			// No setting: Windows PowerShell, as before. Where it is not installed, fall back to PowerShell 7.
+			// No setting: Windows PowerShell, as before. Where it is not installed, fall back to PowerShell 7
+			// installed from the MSI.
 			powershellPath = GetPowershellPath();
 			if (powershellPath.empty())
 			{
 				powershellFileName = L"pwsh.exe";
-				powershellPath = GetPowerShell7Path();
+				powershellPath = GetRegisteredPowerShell7Path();
 			}
 			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell is not installed.  Please install PowerShell to run scripts in PSF");
 			break;
@@ -521,21 +520,6 @@ private:
 
 		m_powershellPath = powershellPath;
 		m_powershellFileName = powershellFileName;
-	}
-
-	// Returns the full path to PowerShell 7, or an empty path if it is not installed.
-	// The app package (MSIX) is used first: it is the only form of PowerShell 7 from version 7.7, and the form
-	// that is included in Windows. The MSI install of an earlier version is used where there is no app package.
-	// A script that the app package runs has the package identity of PowerShell, not of the application.
-	static std::filesystem::path GetPowerShell7Path()
-	{
-		std::filesystem::path powershellPath = GetPackagedPowerShell7Path();
-		if (powershellPath.empty())
-		{
-			powershellPath = GetRegisteredPowerShell7Path();
-		}
-
-		return powershellPath;
 	}
 
 	// Returns the full path to Windows PowerShell, or an empty path if it is not there.
@@ -564,6 +548,8 @@ private:
 	// Returns the full path to the PowerShell 7 that has a machine-wide registration, or an empty path.
 	// The PowerShell 7 MSI writes the path of pwsh.exe to this value. Changing it needs administrator rights.
 	// A script that this PowerShell 7 runs keeps the package identity of the application.
+	// The PowerShell 7 app package (MSIX) is not used: a script that it runs has the package identity of
+	// PowerShell, outside the package context of the application. It writes only the per-user value below.
 	// The per-user key under HKEY_CURRENT_USER is not read: any program running as the user can change it.
 	static std::filesystem::path GetRegisteredPowerShell7Path()
 	{
@@ -620,100 +606,6 @@ private:
 		}
 
 		return powershellPath;
-	}
-
-	// Returns the full path to pwsh.exe in the app package (MSIX) of PowerShell 7, or an empty path.
-	// A script that this PowerShell 7 runs has the package identity of PowerShell, not of the application.
-	static std::filesystem::path GetPackagedPowerShell7Path()
-	{
-		// The package names of the stable release and of the long-term-servicing release.
-		for (const wchar_t* packageFamilyName : { L"Microsoft.PowerShell_8wekyb3d8bbwe", L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe" })
-		{
-			const std::filesystem::path powershellPath = FindPowerShell7InPackageFamily(packageFamilyName);
-			if (!powershellPath.empty())
-			{
-				return powershellPath;
-			}
-		}
-
-		return {};
-	}
-
-	static std::filesystem::path FindPowerShell7InPackageFamily(const wchar_t* packageFamilyName)
-	{
-		// GetStagedPackageOrigin is exported by kernelbase.dll only. Without it the package is not used.
-		using GetStagedPackageOriginFunction = LONG(WINAPI*)(PCWSTR, PackageOrigin*);
-		const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
-		const auto getStagedPackageOrigin = kernelBase ? reinterpret_cast<GetStagedPackageOriginFunction>(GetProcAddress(kernelBase, "GetStagedPackageOrigin")) : nullptr;
-		if (!getStagedPackageOrigin)
-		{
-			return {};
-		}
-
-		// The packages of this family that are registered for the user the launcher runs as.
-		UINT32 packageCount = 0;
-		UINT32 bufferLength = 0;
-		if ((GetPackagesByPackageFamily(packageFamilyName, &packageCount, nullptr, &bufferLength, nullptr) != ERROR_INSUFFICIENT_BUFFER) || (packageCount == 0) || (bufferLength == 0))
-		{
-			return {};
-		}
-
-		std::vector<PWSTR> packageFullNames(packageCount);
-		std::vector<wchar_t> buffer(bufferLength);
-		if (GetPackagesByPackageFamily(packageFamilyName, &packageCount, packageFullNames.data(), &bufferLength, buffer.data()) != ERROR_SUCCESS)
-		{
-			return {};
-		}
-
-		std::filesystem::path newestPath;
-		UINT64 newestVersion = 0;
-		for (UINT32 index = 0; index < packageCount; ++index)
-		{
-			const PCWSTR packageFullName = packageFullNames[index];
-
-			// Only a package signed by the Store or shipped with Windows. Its files are in a folder that
-			// users cannot change. A package registered from a folder in developer mode can use the same
-			// name, but it has another origin and its files can be anywhere.
-			PackageOrigin origin = PackageOrigin_Unknown;
-			if ((getStagedPackageOrigin(packageFullName, &origin) != ERROR_SUCCESS) || ((origin != PackageOrigin_Store) && (origin != PackageOrigin_Inbox)))
-			{
-				continue;
-			}
-
-			std::aligned_storage_t<sizeof(PACKAGE_ID) + (PACKAGE_FULL_NAME_MAX_LENGTH + 1) * sizeof(wchar_t) * 4, alignof(PACKAGE_ID)> packageIdStorage;
-			UINT32 packageIdLength = sizeof(packageIdStorage);
-			if (PackageIdFromFullName(packageFullName, PACKAGE_INFORMATION_BASIC, &packageIdLength, reinterpret_cast<BYTE*>(&packageIdStorage)) != ERROR_SUCCESS)
-			{
-				continue;
-			}
-			const UINT64 version = reinterpret_cast<const PACKAGE_ID*>(&packageIdStorage)->version.Version;
-
-			UINT32 pathLength = 0;
-			if ((GetPackagePathByFullName(packageFullName, &pathLength, nullptr) != ERROR_INSUFFICIENT_BUFFER) || (pathLength == 0))
-			{
-				continue;
-			}
-			std::wstring packagePath(pathLength, L'\0');
-			if (GetPackagePathByFullName(packageFullName, &pathLength, packagePath.data()) != ERROR_SUCCESS)
-			{
-				continue;
-			}
-			packagePath.resize(wcsnlen(packagePath.c_str(), packagePath.size()));
-
-			const std::filesystem::path powershellPath = std::filesystem::path(packagePath) / L"pwsh.exe";
-			if (!IsExistingFile(powershellPath))
-			{
-				continue;
-			}
-
-			if (newestPath.empty() || (version > newestVersion))
-			{
-				newestPath = powershellPath;
-				newestVersion = version;
-			}
-		}
-
-		return newestPath;
 	}
 
 	static bool IsExistingFile(const std::filesystem::path& path)

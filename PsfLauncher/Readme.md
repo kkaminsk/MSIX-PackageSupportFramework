@@ -328,34 +328,30 @@ The optional `scriptHost` setting of an application selects the PowerShell that 
 
 | `scriptHost` | Scripts are run by | If that PowerShell is not installed |
 |--------------|--------------------|-------------------------------------|
-| not set | Windows PowerShell (`powershell.exe` in the system directory). If Windows PowerShell is not installed, PowerShell 7 is used instead. | PsfLauncher reports that PowerShell is not installed and does not start the application. |
+| not set | Windows PowerShell (`powershell.exe` in the system directory). If Windows PowerShell is not installed, PowerShell 7 installed from the MSI is used instead. | PsfLauncher reports that PowerShell is not installed and does not start the application. |
 | `windowsPowerShell` | Windows PowerShell only. | PsfLauncher reports that Windows PowerShell is not installed and does not start the application. |
-| `pwsh` | PowerShell 7 (`pwsh.exe`) only. | PsfLauncher reports that PowerShell 7 is not installed and does not start the application. |
+| `pwsh` | PowerShell 7 (`pwsh.exe`) installed from the MSI only. | PsfLauncher reports that PowerShell 7 is not installed from the MSI and does not start the application. |
 
 The value is compared without regard to case. Any other value is a configuration error: PsfLauncher reports it and does not start the application, even when the application has no scripts. A launcher that was built before this setting existed ignores it and always uses Windows PowerShell.
 
-Without `scriptHost`, a script that was written for Windows PowerShell 5.1 runs in PowerShell 7 on a machine where Windows PowerShell is not installed. PowerShell 7 passes arguments to native commands differently, so `scriptArguments` with embedded quotes or empty strings can arrive differently; some cmdlets and modules of Windows PowerShell do not exist in it; and it has its own execution policy. If that PowerShell 7 is the app package, the script also runs outside the package context of the application, as described below. Set `scriptHost` to `windowsPowerShell` if the script must not run in PowerShell 7.
+Without `scriptHost`, a script that was written for Windows PowerShell 5.1 runs in PowerShell 7 on a machine where Windows PowerShell is not installed. PowerShell 7 passes arguments to native commands differently, so `scriptArguments` with embedded quotes or empty strings can arrive differently; some cmdlets and modules of Windows PowerShell do not exist in it; and it has its own execution policy. Set `scriptHost` to `windowsPowerShell` if the script must not run in PowerShell 7.
 
 `scriptExecutionMode` is passed unchanged to the PowerShell that runs the script, so its arguments must be valid for that PowerShell. Windows PowerShell and PowerShell 7 each have their own execution policy.
 
 Windows PowerShell runs in the bitness of the launcher. PowerShell 7 runs in the bitness it was installed in. A 32-bit package on 64-bit Windows therefore usually gets a 64-bit PowerShell 7, where a script sees the 64-bit view of the registry and the real `System32` folder.
 
-PsfLauncher finds PowerShell 7 in these two places only, in this order. The order is the same for `scriptHost` `pwsh` and for an application without `scriptHost` on a machine where Windows PowerShell is not installed.
+Install PowerShell 7 for PsfLauncher from the **PowerShell 7.6 LTS MSI** (`PowerShell-7.6.x-win-x64.msi`, or `-win-x86.msi`, from the PowerShell releases on GitHub). PowerShell 7.6 is the last release that has an MSI. PsfLauncher does not use the PowerShell 7 app package (MSIX), whether it was installed from the Microsoft Store, from the MSIX bundle of a PowerShell release or with Windows:
 
-1. The PowerShell 7 app package (MSIX; `Microsoft.PowerShell`, then `Microsoft.PowerShell-LTS`), installed from the Microsoft Store or from the MSIX bundle of a PowerShell release. This is the only form in which PowerShell 7.7 and later are released. It is used only when it is registered for the user who starts the application, and only when Windows reports the package as signed by the Store or as part of Windows.
-2. The MSI install of PowerShell 7.6 or earlier, through its machine-wide registration: the default value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe`. The value must be a plain string that holds the full path of an existing file named `pwsh.exe`. Make sure that only administrators can write to that folder, because the launcher runs the file it finds there.
+* A script run by the app package does not run in the package context of the application. It has the package identity of PowerShell, so it does not see the virtual files and registry keys of the application's package, and what it writes to the user's profile and to `HKEY_CURRENT_USER` goes to the real profile and registry instead of the package's private store, where it stays after the package is uninstalled.
+* The app package is registered per user, so an application that is started elevated under another user account would not find it.
 
-A `pwsh.exe` in the package, in the current directory or on `PATH` is not used, and neither are the per-user `App Paths` registration, the `pwsh.exe` execution alias or a preview release of PowerShell 7.
+On a machine that has only the app package, PsfLauncher treats PowerShell 7 as not installed. The MSI install and the app package can be installed side by side.
 
-With the app package a script does not run in the package context of the application: it runs with the package identity of PowerShell.
+PsfLauncher finds the MSI install of PowerShell 7 through its machine-wide registration only: the default value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe`, which the MSI writes. The value must be a plain string that holds the full path of an existing file named `pwsh.exe`. Make sure that only administrators can write to that folder, because the launcher runs the file it finds there. This is the same for `scriptHost` `pwsh` and for an application without `scriptHost` on a machine where Windows PowerShell is not installed.
 
-* The script does not see the virtual files and registry keys of the application's package.
-* What the script writes to the user's profile and to `HKEY_CURRENT_USER` goes to the real profile and registry and not to the package's private store. The application still reads it, but it is not removed when the package is uninstalled.
-* The working directory, the script arguments and the files in the package folder are the same as with the other hosts.
+A `pwsh.exe` in the package, in the current directory or on `PATH` is not used, and neither are the per-user `App Paths` registration (which the app package writes), the `pwsh.exe` execution alias or a preview release of PowerShell 7.
 
-With the MSI install a script runs in the package context of the application, as with Windows PowerShell. The MSI install is used only on a machine that has no PowerShell 7 app package for the user.
-
-An application that is started elevated under another user account does not find an app package that is registered for the first user. Microsoft has announced that the PowerShell 7 included in future versions of Windows is an app package; that has not been tested with PsfLauncher.
+With the MSI install a script runs in the package context of the application, as with Windows PowerShell.
 
 If `inPackageContext` is true, PsfLauncher also injects the PSF runtime into the PowerShell that runs the script. For a 32-bit package and a 64-bit PowerShell 7, the package must then contain both `PsfRuntime64.dll` and `PsfRunDll64.exe`, or neither of them. If only `PsfRuntime64.dll` is there, the script does not run and no message is shown. If neither is there, the script runs without the PSF runtime.
 
@@ -404,7 +400,7 @@ This allows every process spanned by Sample.exe to run in the same package conte
 | | |   `'wait'` - This is a boolean (0 or 1) indicating if the launcher should wait for the monitor program to exit prior to starting the primary application.  When not set, the launcher will WaitForInputIdle on the monitor before launching the primary application. This option is not normally used for tracing and defaults to 0. |
 | applications | stopOnScriptError| (Optional) Boolean. Indicates that if a startScript returns an error then the launch of the application should be skipped. |
 | applications | ScriptExecutionMode | (Optional) String value that will be added to the powershell launch of any startScript or endScript. |
-| applications | scriptHost | (Optional) String, `windowsPowerShell` or `pwsh`. Selects the PowerShell that runs any startScript or endScript: Windows PowerShell or PowerShell 7. When not set, Windows PowerShell is used, or PowerShell 7 where Windows PowerShell is not installed. See "Choosing the PowerShell that runs the scripts" under Example 4. |
+| applications | scriptHost | (Optional) String, `windowsPowerShell` or `pwsh`. Selects the PowerShell that runs any startScript or endScript: Windows PowerShell or PowerShell 7. PowerShell 7 must be installed from the MSI; the app package (MSIX) is not used. When not set, Windows PowerShell is used, or PowerShell 7 installed from the MSI where Windows PowerShell is not installed. See "Choosing the PowerShell that runs the scripts" under Example 4. |
 | applications | startScript | (Optional) If present, used to define a PowerShell script that will be run prior running the application executable. |
 | | |  `'waitForScriptToFinish'` - (Optional, default=true) Boolean. When true, PsfLauncher will wait for the script to complete or timeout before running the application executable. |
 | | | `'timeout'` - (Optional, default is none) Expressed in ms.  Only applicable if waitForScriptToFinish is true.  If a timeout occurs it is treated as an error for the purpose of `'stopOnScriptError'`. The value 0 means an immediate timeout, if you do not want a timeout do not specify a value. |

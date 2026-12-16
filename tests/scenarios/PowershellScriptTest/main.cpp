@@ -66,8 +66,6 @@ struct script_host_report
 };
 
 constexpr wchar_t c_testPackageFamilyName[] = L"PowershellScriptTest_8wekyb3d8bbwe";
-constexpr wchar_t c_powershellPackageFamilyName[] = L"Microsoft.PowerShell_8wekyb3d8bbwe";
-constexpr wchar_t c_powershellLtsPackageFamilyName[] = L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe";
 
 // This is deliberately not the launcher's code: the test decides for itself which host it expects.
 bool DoesWindowsPowerShellExist()
@@ -81,23 +79,6 @@ bool DoesWindowsPowerShellExist()
 
     std::error_code ignored;
     return std::filesystem::is_regular_file(std::filesystem::path(systemDirectory) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe", ignored);
-}
-
-// True if the PowerShell 7 app package (MSIX) is registered for this user. The launcher uses it before
-// a PowerShell 7 installed from the MSI, and a script run by it has the package identity of PowerShell.
-bool IsPowerShell7PackageRegistered()
-{
-    for (auto packageFamilyName : { c_powershellPackageFamilyName, c_powershellLtsPackageFamilyName })
-    {
-        UINT32 count = 0;
-        UINT32 bufferLength = 0;
-        if ((::GetPackagesByPackageFamily(packageFamilyName, &count, nullptr, &bufferLength, nullptr) == ERROR_INSUFFICIENT_BUFFER) && (count > 0))
-        {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 int ReadScriptHostReport(const std::filesystem::path& reportPath, script_host_report& report)
@@ -154,7 +135,6 @@ int CheckScriptHost(const std::wstring& testType, const std::filesystem::path& l
     }
 
     std::wstring expectedEdition;
-    bool expectPowerShellPackage = false;
     if (testType == L"pshostwindowspowershell")
     {
         expectedEdition = L"Desktop";
@@ -165,15 +145,8 @@ int CheckScriptHost(const std::wstring& testType, const std::filesystem::path& l
     }
     else
     {
-        // No scriptHost: Windows PowerShell, or PowerShell 7 where Windows PowerShell is not installed.
+        // No scriptHost: Windows PowerShell, or PowerShell 7 installed from the MSI where Windows PowerShell is not installed.
         expectedEdition = DoesWindowsPowerShellExist() ? L"Desktop" : L"Core";
-    }
-
-    // The launcher uses the PowerShell 7 app package where there is one, and a script run by it has
-    // the identity of that package. Otherwise it uses the MSI install, which keeps the identity of this package.
-    if (expectedEdition == L"Core")
-    {
-        expectPowerShellPackage = IsPowerShell7PackageRegistered();
     }
 
     int result = ERROR_SUCCESS;
@@ -197,15 +170,8 @@ int CheckScriptHost(const std::wstring& testType, const std::filesystem::path& l
         result = ERROR_ASSERTION_FAILURE;
     }
 
-    if (expectPowerShellPackage)
-    {
-        if ((report.packageFamilyName != c_powershellPackageFamilyName) && (report.packageFamilyName != c_powershellLtsPackageFamilyName))
-        {
-            trace_messages(error_color, L"ERROR: Expected the script to run with the identity of the PowerShell 7 app package", new_line);
-            result = ERROR_ASSERTION_FAILURE;
-        }
-    }
-    else if (report.packageFamilyName != c_testPackageFamilyName)
+    // Windows PowerShell and the MSI install of PowerShell 7 both keep the identity of this package.
+    if (report.packageFamilyName != c_testPackageFamilyName)
     {
         trace_messages(error_color, L"ERROR: Expected the script to run with the package identity ", error_info_color, c_testPackageFamilyName, new_line);
         result = ERROR_ASSERTION_FAILURE;
