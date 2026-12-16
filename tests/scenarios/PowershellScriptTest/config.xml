@@ -45,6 +45,38 @@
 		  <waitForScriptToFinish>false</waitForScriptToFinish>
 		</startScript>
       </application>
+      <application>
+        <id>PSHostDefault</id>
+        <executable>PowershellScriptTest.exe</executable>
+        <scriptExecutionMode>-ExecutionPolicy Bypass</scriptExecutionMode>
+        <startScript>
+          <scriptPath>ReportHost.ps1</scriptPath>
+          <scriptArguments>ScriptHost-PSHostDefault.txt</scriptArguments>
+          <runOnce>false</runOnce>
+        </startScript>
+      </application>
+      <application>
+        <id>PSHostWindowsPowerShell</id>
+        <executable>PowershellScriptTest.exe</executable>
+        <scriptHost>windowsPowerShell</scriptHost>
+        <scriptExecutionMode>-ExecutionPolicy Bypass</scriptExecutionMode>
+        <startScript>
+          <scriptPath>ReportHost.ps1</scriptPath>
+          <scriptArguments>ScriptHost-PSHostWindowsPowerShell.txt</scriptArguments>
+          <runOnce>false</runOnce>
+        </startScript>
+      </application>
+      <application>
+        <id>PSHostPwsh</id>
+        <executable>PowershellScriptTest.exe</executable>
+        <scriptHost>pwsh</scriptHost>
+        <scriptExecutionMode>-ExecutionPolicy Bypass</scriptExecutionMode>
+        <startScript>
+          <scriptPath>ReportHost.ps1</scriptPath>
+          <scriptArguments>ScriptHost-PSHostPwsh.txt</scriptArguments>
+          <runOnce>false</runOnce>
+        </startScript>
+      </application>
     </applications>
     <processes>
       <process>

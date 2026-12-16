@@ -5,6 +5,9 @@
 #include <known_folders.h>
 #include "proc_helper.h"
 #include "psf_tracelogging.h"
+#include <appmodel.h>
+#include <string_view>
+#include <vector>
 
 #ifndef SW_SHOW
 	#define SW_SHOW 5
@@ -25,12 +28,15 @@ public:
 		auto startScriptInformationObject = PSFQueryStartScriptInfo();
 		auto endScriptInformationObject = PSFQueryEndScriptInfo();
 
-		//If we want to run at least one script make sure powershell is installed on the computer.
+		//A scriptHost value that is not supported is a configuration error, whether or not the application has scripts.
+		const ScriptHostSetting scriptHostSetting = GetScriptHostSetting(appConfig);
+
+		//If we want to run at least one script make sure the script host is installed on the computer.
 		//Scripts are run with this exact file, so the PowerShell that was checked is the one that runs.
 		if (startScriptInformationObject || endScriptInformationObject)
 		{
-			m_powershellPath = GetPowershellPath();
-			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), m_powershellPath.empty(), "PowerShell is not installed.  Please install PowerShell to run scripts in PSF");
+			SelectScriptHost(scriptHostSetting);
+			LogString("Script host", m_powershellPath.c_str());
 		}
 
 		bool stopOnScriptError = false;
@@ -110,7 +116,18 @@ private:
 	ScriptInformation m_startingScriptInformation;
 	ScriptInformation m_endingScriptInformation;
 	ProcThreadAttributeList m_AttributeList;
+
+	// The value of "scriptHost" in the application's configuration.
+	enum class ScriptHostSetting
+	{
+		NotSet,             // Windows PowerShell, or PowerShell 7 where Windows PowerShell is not installed
+		WindowsPowerShell,  // "windowsPowerShell"
+		PowerShell7         // "pwsh"
+	};
+
+	// The full path of the script host that runs the scripts, and its file name.
 	std::filesystem::path m_powershellPath;
+	std::wstring m_powershellFileName;
 
 	void RunScript(ScriptInformation& script)
 	{
@@ -132,7 +149,8 @@ private:
 		DWORD exitCode = ERROR_SUCCESS;
 		if (script.waitForScriptToFinish)
 		{
-			HRESULT startScriptResult = StartProcess(nullptr, script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), &exitCode);
+			//The script host is passed as the application name, so Windows does not work it out from the command line.
+			HRESULT startScriptResult = StartProcess(m_powershellPath.c_str(), script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), &exitCode);
 
 			if (script.stopOnScriptError)
 			{
@@ -142,7 +160,7 @@ private:
 		else
 		{
 			//We don't want to stop on an error and we want to run async
-			std::thread pwrShellThread = std::thread(StartProcess, nullptr, script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), &exitCode);
+			std::thread pwrShellThread = std::thread(StartProcess, m_powershellPath.c_str(), script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), &exitCode);
 			pwrShellThread.detach();
 		}
 
@@ -285,8 +303,10 @@ private:
 
 
 		// ScriptWrapper uses invoke-expression so we need the expression to launch another powershell to run a file with arguments.
-		// The call operator is needed because the path to powershell.exe is quoted.
-		commandString.append(L"& \'" + m_powershellPath.native() + L"\' ");
+		// $PSHOME is the folder of the PowerShell that runs the wrapper, so this starts the same file again.
+		// The path itself is not written here: a folder name can contain an apostrophe, and PowerShell also treats
+		// the typographic apostrophes as the end of a single-quoted string.
+		commandString.append(L"& (Join-Path $PSHOME \'" + m_powershellFileName + L"\') ");
 		commandString.append(scriptExecutionMode);
 		commandString.append(L" -file ");
 
@@ -440,6 +460,81 @@ private:
 		return S_OK;
 	}
 
+	// Reads "scriptHost" from the application's configuration.
+	// Anything other than the two supported values is an error that names the setting.
+	static ScriptHostSetting GetScriptHostSetting(const psf::json_object* appConfig)
+	{
+		auto scriptHostObject = appConfig->try_get("scriptHost");
+		if (!scriptHostObject)
+		{
+			return ScriptHostSetting::NotSet;
+		}
+
+		// as_string() on another type throws an error that does not name the setting, so check the type here.
+		if (auto scriptHostString = scriptHostObject->try_as_string())
+		{
+			const std::wstring_view scriptHost = scriptHostString->wstring();
+			const iwstring_view scriptHostView(scriptHost.data(), scriptHost.size());
+			if (scriptHostView == L"windowsPowerShell"_isv)
+			{
+				return ScriptHostSetting::WindowsPowerShell;
+			}
+			if (scriptHostView == L"pwsh"_isv)
+			{
+				return ScriptHostSetting::PowerShell7;
+			}
+		}
+
+		THROW_HR_MSG(HRESULT_FROM_WIN32(ERROR_BAD_CONFIGURATION), "The scriptHost value in config.json is not supported.  Use windowsPowerShell or pwsh, or remove scriptHost");
+	}
+
+	// Chooses the script host and keeps its path in m_powershellPath. Throws if no host that the setting allows is installed.
+	void SelectScriptHost(ScriptHostSetting scriptHostSetting)
+	{
+		std::filesystem::path powershellPath;
+		const wchar_t* powershellFileName = L"powershell.exe";
+
+		switch (scriptHostSetting)
+		{
+		case ScriptHostSetting::WindowsPowerShell:
+			powershellPath = GetPowershellPath();
+			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "Windows PowerShell is not installed.  The scripts of this application need Windows PowerShell (scriptHost is windowsPowerShell in config.json)");
+			break;
+
+		case ScriptHostSetting::PowerShell7:
+			// A PowerShell 7 with a machine-wide registration runs scripts in the package context of the application,
+			// so it is used before the app package of PowerShell 7, which does not.
+			powershellFileName = L"pwsh.exe";
+			powershellPath = GetRegisteredPowerShell7Path();
+			if (powershellPath.empty())
+			{
+				powershellPath = GetPackagedPowerShell7Path();
+			}
+			THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), powershellPath.empty(), "PowerShell 7 is not installed.  The scripts of this application need PowerShell 7 (scriptHost is pwsh in config.json)");
+			break;
+
+		default:
+			// No setting: Windows PowerShell, as before. Where it is not installed, fall back to a PowerShell 7
+			// with a machine-wide registration. The app package of PowerShell 7 is not used here, because
+			// scripts run outside the package context of the application with it.
+			powershellPath = GetPowershellPath();
+			if (powershellPath.empty())
+			{
+				powershellFileName = L"pwsh.exe";
+				powershellPath = GetRegisteredPowerShell7Path();
+			}
+			if (powershellPath.empty())
+			{
+				THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), !GetPackagedPowerShell7Path().empty(), "Windows PowerShell is not installed.  PowerShell 7 is installed as an app package, which PSF uses only when scriptHost is set to pwsh in config.json");
+				THROW_HR_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), "PowerShell is not installed.  Please install PowerShell to run scripts in PSF");
+			}
+			break;
+		}
+
+		m_powershellPath = powershellPath;
+		m_powershellFileName = powershellFileName;
+	}
+
 	// Returns the full path to Windows PowerShell, or an empty path if it is not there.
 	// The legacy HKLM\SOFTWARE\Microsoft\PowerShell registry values are not checked: removing
 	// PowerShell 2.0 deletes PowerShell\1\Install but leaves the key in place (GitHub issues #260 and #262).
@@ -455,13 +550,172 @@ private:
 		// For a 32-bit launcher on 64-bit Windows, WOW64 file system redirection maps this to SysWOW64,
 		// which has its own copy of powershell.exe.
 		const std::filesystem::path powershellPath = std::filesystem::path(systemDirectory) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
-		const DWORD attributes = GetFileAttributesW(powershellPath.c_str());
-		if ((attributes == INVALID_FILE_ATTRIBUTES) || ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0))
+		if (!IsExistingFile(powershellPath))
 		{
 			return {};
 		}
 
 		return powershellPath;
+	}
+
+	// Returns the full path to the PowerShell 7 that has a machine-wide registration, or an empty path.
+	// The PowerShell 7 MSI writes the path of pwsh.exe to this value. Changing it needs administrator rights.
+	// The per-user key under HKEY_CURRENT_USER is not read: any program running as the user can change it.
+	static std::filesystem::path GetRegisteredPowerShell7Path()
+	{
+		return ReadRegisteredPowerShell7Path(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)");
+	}
+
+	static std::filesystem::path ReadRegisteredPowerShell7Path(HKEY rootKey, const wchar_t* subKey)
+	{
+		// Read only. The key is opened for query, so a missing key is never created.
+		wil::unique_hkey key;
+		if (RegOpenKeyExW(rootKey, subKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+		{
+			return {};
+		}
+
+		// Only a plain string (REG_SZ) is accepted. An expandable string is refused and nothing is expanded:
+		// %ProgramFiles% would expand differently in a 32-bit launcher. RRF_NOEXPAND is needed for that:
+		// without it RegGetValue expands an expandable string and reports it as a plain one.
+		const DWORD stringNotExpanded = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+		DWORD valueType = REG_NONE;
+		DWORD sizeInBytes = 0;
+		if ((RegGetValueW(key.get(), nullptr, nullptr, stringNotExpanded, &valueType, nullptr, &sizeInBytes) != ERROR_SUCCESS) || (valueType != REG_SZ) || (sizeInBytes < sizeof(wchar_t)))
+		{
+			return {};
+		}
+
+		std::wstring registeredPath(sizeInBytes / sizeof(wchar_t), L'\0');
+		if ((RegGetValueW(key.get(), nullptr, nullptr, stringNotExpanded, &valueType, registeredPath.data(), &sizeInBytes) != ERROR_SUCCESS) || (valueType != REG_SZ))
+		{
+			return {};
+		}
+		registeredPath.resize(wcsnlen(registeredPath.c_str(), registeredPath.size()));
+
+		// It must be a fully qualified path on a drive, with no quotes, and the file must be named pwsh.exe.
+		// Arguments after the path, or a path to another file, give a different file name and are refused.
+		const bool startsWithDrive = (registeredPath.size() > 3) &&
+			(((registeredPath[0] >= L'A') && (registeredPath[0] <= L'Z')) || ((registeredPath[0] >= L'a') && (registeredPath[0] <= L'z'))) &&
+			(registeredPath[1] == L':') && (registeredPath[2] == L'\\');
+		if (!startsWithDrive || (registeredPath.find(L'"') != std::wstring::npos))
+		{
+			return {};
+		}
+
+		const std::filesystem::path powershellPath(registeredPath);
+		const std::wstring fileName = powershellPath.filename().native();
+		if (iwstring_view(fileName.data(), fileName.size()) != L"pwsh.exe"_isv)
+		{
+			return {};
+		}
+
+		if (!IsExistingFile(powershellPath))
+		{
+			return {};
+		}
+
+		return powershellPath;
+	}
+
+	// Returns the full path to pwsh.exe in the app package (MSIX) of PowerShell 7, or an empty path.
+	// A script that this PowerShell 7 runs has the package identity of PowerShell, not of the application.
+	static std::filesystem::path GetPackagedPowerShell7Path()
+	{
+		// The package names of the stable release and of the long-term-servicing release.
+		for (const wchar_t* packageFamilyName : { L"Microsoft.PowerShell_8wekyb3d8bbwe", L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe" })
+		{
+			const std::filesystem::path powershellPath = FindPowerShell7InPackageFamily(packageFamilyName);
+			if (!powershellPath.empty())
+			{
+				return powershellPath;
+			}
+		}
+
+		return {};
+	}
+
+	static std::filesystem::path FindPowerShell7InPackageFamily(const wchar_t* packageFamilyName)
+	{
+		// GetStagedPackageOrigin is exported by kernelbase.dll only. Without it the package is not used.
+		using GetStagedPackageOriginFunction = LONG(WINAPI*)(PCWSTR, PackageOrigin*);
+		const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
+		const auto getStagedPackageOrigin = kernelBase ? reinterpret_cast<GetStagedPackageOriginFunction>(GetProcAddress(kernelBase, "GetStagedPackageOrigin")) : nullptr;
+		if (!getStagedPackageOrigin)
+		{
+			return {};
+		}
+
+		// The packages of this family that are registered for the user the launcher runs as.
+		UINT32 packageCount = 0;
+		UINT32 bufferLength = 0;
+		if ((GetPackagesByPackageFamily(packageFamilyName, &packageCount, nullptr, &bufferLength, nullptr) != ERROR_INSUFFICIENT_BUFFER) || (packageCount == 0) || (bufferLength == 0))
+		{
+			return {};
+		}
+
+		std::vector<PWSTR> packageFullNames(packageCount);
+		std::vector<wchar_t> buffer(bufferLength);
+		if (GetPackagesByPackageFamily(packageFamilyName, &packageCount, packageFullNames.data(), &bufferLength, buffer.data()) != ERROR_SUCCESS)
+		{
+			return {};
+		}
+
+		std::filesystem::path newestPath;
+		UINT64 newestVersion = 0;
+		for (UINT32 index = 0; index < packageCount; ++index)
+		{
+			const PCWSTR packageFullName = packageFullNames[index];
+
+			// Only a package signed by the Store or shipped with Windows. Its files are in a folder that
+			// users cannot change. A package registered from a folder in developer mode can use the same
+			// name, but it has another origin and its files can be anywhere.
+			PackageOrigin origin = PackageOrigin_Unknown;
+			if ((getStagedPackageOrigin(packageFullName, &origin) != ERROR_SUCCESS) || ((origin != PackageOrigin_Store) && (origin != PackageOrigin_Inbox)))
+			{
+				continue;
+			}
+
+			std::aligned_storage_t<sizeof(PACKAGE_ID) + (PACKAGE_FULL_NAME_MAX_LENGTH + 1) * sizeof(wchar_t) * 4, alignof(PACKAGE_ID)> packageIdStorage;
+			UINT32 packageIdLength = sizeof(packageIdStorage);
+			if (PackageIdFromFullName(packageFullName, PACKAGE_INFORMATION_BASIC, &packageIdLength, reinterpret_cast<BYTE*>(&packageIdStorage)) != ERROR_SUCCESS)
+			{
+				continue;
+			}
+			const UINT64 version = reinterpret_cast<const PACKAGE_ID*>(&packageIdStorage)->version.Version;
+
+			UINT32 pathLength = 0;
+			if ((GetPackagePathByFullName(packageFullName, &pathLength, nullptr) != ERROR_INSUFFICIENT_BUFFER) || (pathLength == 0))
+			{
+				continue;
+			}
+			std::wstring packagePath(pathLength, L'\0');
+			if (GetPackagePathByFullName(packageFullName, &pathLength, packagePath.data()) != ERROR_SUCCESS)
+			{
+				continue;
+			}
+			packagePath.resize(wcsnlen(packagePath.c_str(), packagePath.size()));
+
+			const std::filesystem::path powershellPath = std::filesystem::path(packagePath) / L"pwsh.exe";
+			if (!IsExistingFile(powershellPath))
+			{
+				continue;
+			}
+
+			if (newestPath.empty() || (version > newestVersion))
+			{
+				newestPath = powershellPath;
+				newestVersion = version;
+			}
+		}
+
+		return newestPath;
+	}
+
+	static bool IsExistingFile(const std::filesystem::path& path)
+	{
+		const DWORD attributes = GetFileAttributesW(path.c_str());
+		return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
 	}
 
 };

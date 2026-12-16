@@ -7,6 +7,7 @@
 "..\..\..\${Architecture}${Configuration}\CompositionTestFixup${Bitness}.dll" "CompositionTestFixup${Bitness}.dll"
 "..\..\..\${Architecture}${Configuration}\MultiByteToWideCharTestFixup${Bitness}.dll" "MultiByteToWideCharTestFixup${Bitness}.dll"
 "..\..\${Architecture}${Configuration}\PowershellScriptTest.exe" "PowershellScriptTest.exe"
+"ReportHost.ps1" "ReportHost.ps1"
 "SayHello.ps1" "SayHello.ps1"
 "SayHi.ps1" "SayHi.ps1"
 "SayWithArgument.ps1" "SayWithArgument.ps1"

@@ -16,6 +16,9 @@
             <xsl:if test="stopOnScriptError">
             ,"stopOnScriptError": "<xsl:value-of select="stopOnScriptError"/>"
             </xsl:if>
+            <xsl:if test="normalize-space(scriptHost) != ''">
+            , "scriptHost": "<xsl:value-of select="normalize-space(scriptHost)"/>"
+            </xsl:if>
             <xsl:if test="monitor">
             , "monitor" :
             {

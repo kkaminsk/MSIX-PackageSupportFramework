@@ -6,10 +6,12 @@
 #include <conio.h>
 #include <fcntl.h>
 #include <io.h>
+#include <filesystem>
 #include <iostream>
 #include <vector>
 
 #include <ShObjIdl.h>
+#include <appmodel.h>
 #include <wrl/client.h>
 
 #include <error_logging.h>
@@ -35,6 +37,9 @@ static constexpr const wchar_t* g_applications[] =
     L"PowershellScriptTest_8wekyb3d8bbwe!PSBothStartingFirst",
     L"PowershellScriptTest_8wekyb3d8bbwe!PSScriptWithArg",
     L"PowershellScriptTest_8wekyb3d8bbwe!PSWaitForScriptToFinish",
+    L"PowershellScriptTest_8wekyb3d8bbwe!PSHostDefault",
+    L"PowershellScriptTest_8wekyb3d8bbwe!PSHostWindowsPowerShell",
+    L"PowershellScriptTest_8wekyb3d8bbwe!PSHostPwsh",
     L"DynamicLibraryTest_8wekyb3d8bbwe!Fixed32",
     L"DynamicLibraryTest_8wekyb3d8bbwe!Fixed64",
     L"RegLegacyTest_8wekyb3d8bbwe!Fixed32",
@@ -54,6 +59,74 @@ static constexpr const wchar_t* g_applications[] =
 };
 
 bool g_onlyPrintSummary = false;
+
+// Some entry points name the script host that must run their script. On a machine without that host the launcher
+// shows an error box and waits for it, which would stop the run, so those entry points are skipped.
+// These checks are deliberately not the launcher's code: if the launcher fails to find a host that is installed,
+// the entry point runs and fails, and is not skipped.
+static bool is_windows_powershell_installed()
+{
+    static constexpr wchar_t relativePath[] = LR"(WindowsPowerShell\v1.0\powershell.exe)";
+    std::error_code ignored;
+
+    wchar_t directory[MAX_PATH]{};
+    UINT length = ::GetSystemDirectoryW(directory, MAX_PATH);
+    if ((length == 0) || (length >= MAX_PATH) || !std::filesystem::is_regular_file(std::filesystem::path(directory) / relativePath, ignored))
+    {
+        return false;
+    }
+
+    // 32-bit packages run the copy in the 32-bit system directory. A 32-bit Windows has no such directory.
+    length = ::GetSystemWow64DirectoryW(directory, MAX_PATH);
+    if ((length != 0) && (length < MAX_PATH))
+    {
+        return std::filesystem::is_regular_file(std::filesystem::path(directory) / relativePath, ignored);
+    }
+
+    return true;
+}
+
+static bool is_powershell7_installed()
+{
+    // Installed from the MSI: the machine-wide registration of pwsh.exe points to the file.
+    wchar_t registeredPath[MAX_PATH]{};
+    DWORD size = sizeof(registeredPath);
+    std::error_code ignored;
+    if ((::RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)", nullptr, RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, registeredPath, &size) == ERROR_SUCCESS) &&
+        std::filesystem::is_regular_file(registeredPath, ignored))
+    {
+        return true;
+    }
+
+    // Installed as an app package (MSIX) for this user.
+    for (auto packageFamilyName : { L"Microsoft.PowerShell_8wekyb3d8bbwe", L"Microsoft.PowerShell-LTS_8wekyb3d8bbwe" })
+    {
+        UINT32 count = 0;
+        UINT32 bufferLength = 0;
+        if ((::GetPackagesByPackageFamily(packageFamilyName, &count, nullptr, &bufferLength, nullptr) == ERROR_INSUFFICIENT_BUFFER) && (count > 0))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Returns the reason an entry point cannot run on this machine, or null if it can.
+static const wchar_t* skip_reason(std::wstring_view aumid)
+{
+    if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostWindowsPowerShell"sv) && !is_windows_powershell_installed())
+    {
+        return L"Windows PowerShell is not installed";
+    }
+
+    if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostPwsh"sv) && !is_powershell7_installed())
+    {
+        return L"PowerShell 7 is not installed";
+    }
+
+    return nullptr;
+}
 
 DWORD CancelIOAndWait(HANDLE file, LPOVERLAPPED overlapped)
 {
@@ -301,8 +374,17 @@ int wmain(int argc, const wchar_t** argv)
     message_pipe pipe;
     HANDLE waitArray[2] = { pipe.wait_handle() };
 
+    int skippedCount = 0;
     for (auto& aumid : g_applications)
     {
+        if (auto reason = skip_reason(aumid))
+        {
+            ++skippedCount;
+            std::wcout << "\n" << warning_text() << "Skipping: " << warning_info_text() << aumid <<
+                warning_text() << " (" << reason << ")" << console::revert_foreground() << "\n";
+            continue;
+        }
+
         if (!g_onlyPrintSummary)
         {
             std::wcout << "\nLaunching: " << info_text() << aumid << "\n";
@@ -506,6 +588,9 @@ int wmain(int argc, const wchar_t** argv)
 
         std::wcout << "\n";
     }
+
+    std::wcout << console::change_foreground(console::color::cyan) << "Skipped: " <<
+        console::change_foreground(console::color::dark_cyan) << skippedCount << console::revert_foreground() << "\n";
 
     std::wcout << "Overall Result: ";
     if (!failureCount)

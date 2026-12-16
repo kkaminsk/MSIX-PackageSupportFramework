@@ -21,6 +21,8 @@ Please follow the instructions to run all the tests and see if they all pass.
  
 Wait for the tests to run and finish.  When the script is finished it will tell you how many tests failed.  If no tests failed you can make the pull request.
 
+Two entry points of PowershellScriptTest need a particular PowerShell: PSHostWindowsPowerShell needs Windows PowerShell and PSHostPwsh needs PowerShell 7 (installed from the MSI or as the app package).  If that PowerShell is not installed, TestRunner does not start the entry point.  It prints a "Skipping" line for it and the number of skipped entry points in the summary.  A run with skipped entry points has not tested that PowerShell.
+
 ##Debugging tests
 Sometimes our changes will make a test fail.  If that is the case you might need to debug a test to figure out why it failed so you can fix your code.
 

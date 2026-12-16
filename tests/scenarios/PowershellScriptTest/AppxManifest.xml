@@ -60,5 +60,33 @@
 							Square44x44Logo="Assets\Logo44x44.png"
 							Description="No description entered" />
 		</Application>
+		<Application Id="PSHostDefault" Executable="PsfLauncher.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements BackgroundColor="transparent"
+							DisplayName="PS script host not set"
+							Square150x150Logo="Assets\Logo150x150.png"
+							Square44x44Logo="Assets\Logo44x44.png"
+							Description="No description entered" />
+		</Application>
+		<Application Id="PSHostWindowsPowerShell" Executable="PsfLauncher.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements BackgroundColor="transparent"
+							DisplayName="PS script host Windows PowerShell"
+							Square150x150Logo="Assets\Logo150x150.png"
+							Square44x44Logo="Assets\Logo44x44.png"
+							Description="No description entered" />
+		</Application>
+		<Application Id="PSHostPwsh" Executable="PsfLauncher.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements BackgroundColor="transparent"
+							DisplayName="PS script host PowerShell 7"
+							Square150x150Logo="Assets\Logo150x150.png"
+							Square44x44Logo="Assets\Logo44x44.png"
+							Description="No description entered" />
+		</Application>
+		<Application Id="PSHostUnfixed" Executable="PowershellScriptTest.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements BackgroundColor="transparent"
+							DisplayName="PS script host without the launcher"
+							Square150x150Logo="Assets\Logo150x150.png"
+							Square44x44Logo="Assets\Logo44x44.png"
+							Description="No description entered" />
+		</Application>
 	</Applications>
 </Package>
