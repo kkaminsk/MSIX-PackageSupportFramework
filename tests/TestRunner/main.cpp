@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <ShObjIdl.h>
+#include <appmodel.h>
 #include <wrl/client.h>
 
 #include <error_logging.h>
@@ -39,6 +40,7 @@ static constexpr const wchar_t* g_applications[] =
     L"PowershellScriptTest_8wekyb3d8bbwe!PSHostDefault",
     L"PowershellScriptTest_8wekyb3d8bbwe!PSHostWindowsPowerShell",
     L"PowershellScriptTest_8wekyb3d8bbwe!PSHostPwsh",
+    L"PowershellScriptTest_8wekyb3d8bbwe!PSHostUnfixed",
     L"DynamicLibraryTest_8wekyb3d8bbwe!Fixed32",
     L"DynamicLibraryTest_8wekyb3d8bbwe!Fixed64",
     L"RegLegacyTest_8wekyb3d8bbwe!Fixed32",
@@ -63,43 +65,100 @@ bool g_onlyPrintSummary = false;
 // shows an error box and waits for it, which would stop the run, so those entry points are skipped.
 // These checks are deliberately not the launcher's code: if the launcher fails to find a host that is installed,
 // the entry point runs and fails, and is not skipped.
-static bool is_windows_powershell_installed()
+// The same AUMID is used by the x64 and the x86 build of a scenario, so the installed package says which one runs.
+static bool is_x86_package(std::wstring_view aumid)
 {
-    static constexpr wchar_t relativePath[] = LR"(WindowsPowerShell\v1.0\powershell.exe)";
-    std::error_code ignored;
-
-    wchar_t directory[MAX_PATH]{};
-    UINT length = ::GetSystemDirectoryW(directory, MAX_PATH);
-    if ((length == 0) || (length >= MAX_PATH) || !std::filesystem::is_regular_file(std::filesystem::path(directory) / relativePath, ignored))
+    const std::wstring familyName(aumid.substr(0, aumid.find(L'!')));
+    UINT32 count = 0;
+    UINT32 bufferLength = 0;
+    if ((::GetPackagesByPackageFamily(familyName.c_str(), &count, nullptr, &bufferLength, nullptr) != ERROR_INSUFFICIENT_BUFFER) || (count == 0))
     {
         return false;
     }
 
-    // 32-bit packages run the copy in the 32-bit system directory. A 32-bit Windows has no such directory.
-    length = ::GetSystemWow64DirectoryW(directory, MAX_PATH);
-    if ((length != 0) && (length < MAX_PATH))
+    std::vector<PWSTR> fullNames(count);
+    std::vector<wchar_t> buffer(bufferLength);
+    if (::GetPackagesByPackageFamily(familyName.c_str(), &count, fullNames.data(), &bufferLength, buffer.data()) != ERROR_SUCCESS)
     {
-        return std::filesystem::is_regular_file(std::filesystem::path(directory) / relativePath, ignored);
+        return false;
     }
 
-    return true;
+    UINT32 idLength = 0;
+    if (::PackageIdFromFullName(fullNames[0], PACKAGE_INFORMATION_BASIC, &idLength, nullptr) != ERROR_INSUFFICIENT_BUFFER)
+    {
+        return false;
+    }
+
+    std::vector<BYTE> id(idLength);
+    if (::PackageIdFromFullName(fullNames[0], PACKAGE_INFORMATION_BASIC, &idLength, id.data()) != ERROR_SUCCESS)
+    {
+        return false;
+    }
+
+    return reinterpret_cast<const PACKAGE_ID*>(id.data())->processorArchitecture == PROCESSOR_ARCHITECTURE_INTEL;
+}
+
+// Windows PowerShell runs in the bitness of the launcher, which is the bitness of the package.
+static bool is_windows_powershell_installed(bool x86Package)
+{
+    static constexpr wchar_t relativePath[] = LR"(WindowsPowerShell\v1.0\powershell.exe)";
+    std::error_code ignored;
+
+    // An x86 package on 64-bit Windows runs the copy in the 32-bit system directory. A 32-bit Windows has no such directory.
+    wchar_t directory[MAX_PATH]{};
+    UINT length = x86Package ? ::GetSystemWow64DirectoryW(directory, MAX_PATH) : 0;
+    if (length == 0)
+    {
+        length = ::GetSystemDirectoryW(directory, MAX_PATH);
+    }
+
+    return (length != 0) && (length < MAX_PATH) && std::filesystem::is_regular_file(std::filesystem::path(directory) / relativePath, ignored);
+}
+
+// Reads one registry view of the machine-wide registration of pwsh.exe. A path is accepted only if the launcher would
+// accept it: a plain string with the full path, on a drive, with no quotes, of an existing file named pwsh.exe.
+static bool is_powershell7_registered(REGSAM registryView)
+{
+    static constexpr const wchar_t* appPathsKey = LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)";
+    constexpr DWORD stringNotExpanded = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    const DWORD flags = stringNotExpanded | ((registryView == KEY_WOW64_32KEY) ? RRF_SUBKEY_WOW6432KEY : RRF_SUBKEY_WOW6464KEY);
+
+    DWORD type = REG_NONE;
+    DWORD size = 0;
+    if ((::RegGetValueW(HKEY_LOCAL_MACHINE, appPathsKey, nullptr, flags, &type, nullptr, &size) != ERROR_SUCCESS) || (type != REG_SZ) || (size < sizeof(wchar_t)))
+    {
+        return false;
+    }
+
+    std::wstring path(size / sizeof(wchar_t), L'\0');
+    if ((::RegGetValueW(HKEY_LOCAL_MACHINE, appPathsKey, nullptr, flags, &type, path.data(), &size) != ERROR_SUCCESS) || (type != REG_SZ))
+    {
+        return false;
+    }
+    path.resize(wcsnlen(path.c_str(), path.size()));
+
+    const bool startsWithDrive = (path.size() > 3) && iswalpha(path[0]) && (path[1] == L':') && (path[2] == L'\\');
+    if (!startsWithDrive || (path.find(L'"') != std::wstring::npos))
+    {
+        return false;
+    }
+
+    const std::filesystem::path pwshPath(path);
+    std::error_code ignored;
+    return (_wcsicmp(pwshPath.filename().c_str(), L"pwsh.exe") == 0) && std::filesystem::is_regular_file(pwshPath, ignored);
 }
 
 // PowershellScriptTest uses only PowerShell 7 installed from the MSI. The PowerShell 7 app package (MSIX) does not count.
+// The x64 MSI registers in the 64-bit registry view; the x86 MSI on 64-bit Windows only in the 32-bit view.
 static bool is_powershell7_installed()
 {
-    // Installed from the MSI: the machine-wide registration of pwsh.exe points to the file.
-    wchar_t registeredPath[MAX_PATH]{};
-    DWORD size = sizeof(registeredPath);
-    std::error_code ignored;
-    return (::RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)", nullptr, RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, registeredPath, &size) == ERROR_SUCCESS) &&
-        std::filesystem::is_regular_file(registeredPath, ignored);
+    return is_powershell7_registered(KEY_WOW64_64KEY) || is_powershell7_registered(KEY_WOW64_32KEY);
 }
 
 // Returns the reason an entry point cannot run on this machine, or null if it can.
 static const wchar_t* skip_reason(std::wstring_view aumid)
 {
-    if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostWindowsPowerShell"sv) && !is_windows_powershell_installed())
+    if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostWindowsPowerShell"sv) && !is_windows_powershell_installed(is_x86_package(aumid)))
     {
         return L"Windows PowerShell is not installed";
     }
@@ -107,6 +166,12 @@ static const wchar_t* skip_reason(std::wstring_view aumid)
     if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostPwsh"sv) && !is_powershell7_installed())
     {
         return L"PowerShell 7 is not installed from the MSI";
+    }
+
+    // Without scriptHost the launcher uses Windows PowerShell, or else PowerShell 7 from the MSI.
+    if ((aumid == L"PowershellScriptTest_8wekyb3d8bbwe!PSHostDefault"sv) && !is_windows_powershell_installed(is_x86_package(aumid)) && !is_powershell7_installed())
+    {
+        return L"Neither Windows PowerShell nor PowerShell 7 from the MSI is installed";
     }
 
     return nullptr;

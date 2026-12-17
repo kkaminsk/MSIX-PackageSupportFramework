@@ -347,13 +347,13 @@ Install PowerShell 7 for PsfLauncher from the **PowerShell 7.6 LTS MSI** (`Power
 
 On a machine that has only the app package, PsfLauncher treats PowerShell 7 as not installed. The MSI install and the app package can be installed side by side.
 
-PsfLauncher finds the MSI install of PowerShell 7 through its machine-wide registration only: the default value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe`, which the MSI writes. The value must be a plain string that holds the full path of an existing file named `pwsh.exe`. Make sure that only administrators can write to that folder, because the launcher runs the file it finds there. This is the same for `scriptHost` `pwsh` and for an application without `scriptHost` on a machine where Windows PowerShell is not installed.
+PsfLauncher finds the MSI install of PowerShell 7 through its machine-wide registration only: the default value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe`, which the MSI writes. The 64-bit registry view is read first, then the 32-bit view, where the x86 MSI registers on 64-bit Windows. The value must be a plain string that holds the full path of an existing file named `pwsh.exe`. Make sure that only administrators can write to that folder, because the launcher runs the file it finds there. This is the same for `scriptHost` `pwsh` and for an application without `scriptHost` on a machine where Windows PowerShell is not installed.
 
 A `pwsh.exe` in the package, in the current directory or on `PATH` is not used, and neither are the per-user `App Paths` registration (which the app package writes), the `pwsh.exe` execution alias or a preview release of PowerShell 7.
 
 With the MSI install a script runs in the package context of the application, as with Windows PowerShell.
 
-If `inPackageContext` is true, PsfLauncher also injects the PSF runtime into the PowerShell that runs the script. For a 32-bit package and a 64-bit PowerShell 7, the package must then contain both `PsfRuntime64.dll` and `PsfRunDll64.exe`, or neither of them. If only `PsfRuntime64.dll` is there, the script does not run and no message is shown. If neither is there, the script runs without the PSF runtime.
+If `inPackageContext` is true, PsfLauncher also injects the PSF runtime into the PowerShell that runs the script. For a 32-bit package and a 64-bit PowerShell 7, the package must then contain both `PsfRuntime64.dll` and `PsfRunDll64.exe`, or neither of them. If only `PsfRuntime64.dll` is in the package root, the launcher stops with a configuration error that names the missing `PsfRunDll64.exe`. If neither is there, the script runs without the PSF runtime.
 
 ### Example 5
 This example shows using "inPackageContext" feature to run every process spanned by an executable in same package context. 

@@ -35,6 +35,12 @@ public:
 		{
 			SelectScriptHost(scriptHostSetting);
 			LogString("Script host", m_powershellPath.c_str());
+
+			auto inPackageContextObject = appConfig->try_get("inPackageContext");
+			if (inPackageContextObject && inPackageContextObject->as_boolean().get())
+			{
+				CheckRuntimeForScriptHost(packageRootDirectory);
+			}
 		}
 
 		bool stopOnScriptError = false;
@@ -158,7 +164,8 @@ private:
 		else
 		{
 			//We don't want to stop on an error and we want to run async
-			std::thread pwrShellThread = std::thread(StartProcess, m_powershellPath.c_str(), script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), &exitCode);
+			//No exit code is collected: the thread can outlive this function, so it must not write to exitCode on this stack.
+			std::thread pwrShellThread = std::thread(StartProcess, m_powershellPath.c_str(), script.commandString.data(), script.currentDirectory.c_str(), script.showWindowAction, script.timeout, m_AttributeList.get(), nullptr);
 			pwrShellThread.detach();
 		}
 
@@ -171,7 +178,7 @@ private:
 		DWORD execPolicyFailExitCode = 0x01;
 		if (exitCode == execPolicyFailExitCode)
 		{
-			MessageBoxEx(NULL, (script.scriptPath + std::wstring(L" failed due to an execution policy restriction. To change the executing policy, execute \"Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope LocalMachine\" and re-run the application.")).c_str(), L"Package Support Framework", MB_OK | MB_ICONWARNING, 0);
+			MessageBoxEx(NULL, (script.scriptPath + std::wstring(L" failed due to an execution policy restriction. To change the executing policy, execute \"Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope LocalMachine\" in ") + m_powershellFileName + std::wstring(L" and re-run the application. Windows PowerShell (powershell.exe) and PowerShell 7 (pwsh.exe) have separate execution policies.")).c_str(), L"Package Support Framework", MB_OK | MB_ICONWARNING, 0);
 		}
 		else if (exitCode != ERROR_SUCCESS) 
 		{
@@ -522,6 +529,26 @@ private:
 		m_powershellFileName = powershellFileName;
 	}
 
+	// With inPackageContext the PSF runtime is injected into the script host. A 32-bit launcher can get a 64-bit
+	// PowerShell 7, which needs PsfRunDll64.exe to inject PsfRuntime64.dll. With only the DLL in the package the script
+	// would silently not run, so that is refused here with a message that names the missing file.
+	void CheckRuntimeForScriptHost(const std::filesystem::path& packageRootDirectory) const
+	{
+#ifdef _WIN64
+		UNREFERENCED_PARAMETER(packageRootDirectory);
+#else
+		DWORD binaryType = 0;
+		if (!GetBinaryTypeW(m_powershellPath.c_str(), &binaryType) || (binaryType != SCS_64BIT_BINARY))
+		{
+			return;
+		}
+
+		const bool hasRuntime64 = IsExistingFile(packageRootDirectory / L"PsfRuntime64.dll");
+		const bool hasRunDll64 = IsExistingFile(packageRootDirectory / L"PsfRunDll64.exe");
+		THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_BAD_CONFIGURATION), hasRuntime64 && !hasRunDll64, "The script host is 64-bit PowerShell 7 and inPackageContext is true, but the package has PsfRuntime64.dll without PsfRunDll64.exe.  Add PsfRunDll64.exe to the package, or remove PsfRuntime64.dll");
+#endif
+	}
+
 	// Returns the full path to Windows PowerShell, or an empty path if it is not there.
 	// The legacy HKLM\SOFTWARE\Microsoft\PowerShell registry values are not checked: removing
 	// PowerShell 2.0 deletes PowerShell\1\Install but leaves the key in place (GitHub issues #260 and #262).
@@ -551,16 +578,24 @@ private:
 	// The PowerShell 7 app package (MSIX) is not used: a script that it runs has the package identity of
 	// PowerShell, outside the package context of the application. It writes only the per-user value below.
 	// The per-user key under HKEY_CURRENT_USER is not read: any program running as the user can change it.
+	// App Paths has a 64-bit and a 32-bit registry view. The x64 MSI registers in the 64-bit view and the x86 MSI on
+	// 64-bit Windows registers only in the 32-bit view (WOW6432Node), so both are read, the 64-bit view first.
 	static std::filesystem::path GetRegisteredPowerShell7Path()
 	{
-		return ReadRegisteredPowerShell7Path(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)");
+		static constexpr const wchar_t* appPathsKey = LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe)";
+		std::filesystem::path powershellPath = ReadRegisteredPowerShell7Path(HKEY_LOCAL_MACHINE, appPathsKey, KEY_WOW64_64KEY);
+		if (powershellPath.empty())
+		{
+			powershellPath = ReadRegisteredPowerShell7Path(HKEY_LOCAL_MACHINE, appPathsKey, KEY_WOW64_32KEY);
+		}
+		return powershellPath;
 	}
 
-	static std::filesystem::path ReadRegisteredPowerShell7Path(HKEY rootKey, const wchar_t* subKey)
+	static std::filesystem::path ReadRegisteredPowerShell7Path(HKEY rootKey, const wchar_t* subKey, REGSAM registryView)
 	{
 		// Read only. The key is opened for query, so a missing key is never created.
 		wil::unique_hkey key;
-		if (RegOpenKeyExW(rootKey, subKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+		if (RegOpenKeyExW(rootKey, subKey, 0, KEY_QUERY_VALUE | registryView, &key) != ERROR_SUCCESS)
 		{
 			return {};
 		}

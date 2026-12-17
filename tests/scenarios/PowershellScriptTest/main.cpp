@@ -254,8 +254,12 @@ int wmain(int argc, const wchar_t** argv)
     }
     else if (testType.compare(L"pshostunfixed") == 0)
     {
-        // Started without the launcher, so no script runs and there is no report: this entry point is expected to fail.
-        result = CheckScriptHost(testType, localAppDataPath, L"ScriptHost-PSHostUnfixed.txt");
+        // Started without the launcher, so no script may run: the test passes when there is no report.
+        if (DoesFileExist(localAppDataPath, L"ScriptHost-PSHostUnfixed.txt"))
+        {
+            std::wcout << error_text() << L"ERROR: A script ran although the launcher was not used. \n";
+            result = ERROR_ASSERTION_FAILURE;
+        }
     }
 
 
