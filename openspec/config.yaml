@@ -1,0 +1,48 @@
+schema: spec-driven
+
+context: |
+  Windows-only native C++17 (MSBuild, VS toolset v141/v142); warnings are errors at /W4.
+  Every component ships as both 32-bit and 64-bit builds with a 32/64 name suffix; designs must cover both and cross-bitness launches.
+  Behavior is only valid inside an installed, signed MSIX package (package identity required); verification means packaged scenario tests, not plain unit tests.
+  Fixup DLLs must keep the PSFInitialize/PSFUninitialize export contract and register detours only inside PSFInitialize.
+  Changes to config.json schema must stay backward compatible with existing customer configs and the xmlToJsonConverter.
+  Do not modify vendored code (Detours/, include/rapidjson, include/wil) unless the change requires it.
+
+rules:
+  design:
+    - State which processes/fixups are affected and the 32/64-bit and child-process implications
+    - Call out any new or changed config.json keys with an example
+  tasks:
+    - Include a task to add or update a tests/scenarios case with both un-fixed and fixed entry points
+    - Include a final task to run buildall.cmd and tests/RunTests.ps1 (admin) and record the failure count
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

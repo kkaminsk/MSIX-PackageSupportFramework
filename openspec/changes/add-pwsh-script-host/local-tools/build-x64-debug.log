@@ -1,0 +1,38 @@
+'vswhere.exe' is not recognized as an internal or external command,
+operable program or batch file.
+
+  Detours.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\Detours.lib
+  PsfRunDll.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfRunDll64.exe
+  PsfRuntime.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfRuntime64.dll
+  PsfShimMonitor -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfMonitor.exe
+  Deleted file - C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfMonitorx64.exe
+  copying C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfMonitor.exe to PsfMonitorx64.exe
+  WaitForDebuggerFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\WaitForDebuggerFixup64.dll
+  CompositionTestFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\CompositionTestFixup64.dll
+  MultiByteToWideCharTestFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\MultiByteToWideCharTestFixup64.dll
+  DynamicLibraryFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\DynamicLibraryFixup64.dll
+  TraceFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\TraceFixup64.dll
+  RegLegacyFixups.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\RegLegacyFixups64.dll
+  EnvVarFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\EnvVarFixup64.dll
+  FileRedirectionFixup.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\FileRedirectionFixup64.dll
+  main.cpp
+          1 file(s) copied.
+  PsfLauncher.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\x64\Debug\PsfLauncher64.exe
+
+  DynamicLibraryTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\DynamicLibraryTest.exe
+  ArchitectureTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\ArchitectureTest.exe
+  ArgRedirectionTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\ArgRedirectionTest.exe
+  RegLegacyTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\RegLegacyTest.exe
+  FileSystemTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\FileSystemTest.exe
+  EnvVarsWTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\EnvVarsWTest.exe
+  EnvVarsATest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\EnvVarsATest.exe
+  LongPathsTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\LongPathsTest.exe
+  CompositionTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\CompositionTest.exe
+  main.cpp
+  main.cpp
+  WorkingDirectoryTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\WorkingDirectoryTest.exe
+  PreventBreakAwayTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\PreventBreakAwayTest.exe
+  MiddlewareTestA.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\MiddlewareTestA.exe
+  MiddlewareTestW.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\MiddlewareTestW.exe
+  TestRunner.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\TestRunner.exe
+  PowershellScriptTest.vcxproj -> C:\Temp\tsscat\MSIX-PackageSupportFramework\tests\x64\Debug\PowershellScriptTest.exe
